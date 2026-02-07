@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>記録アプリ</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      margin: 0;
+      padding: 16px;
+      background: #f5f5f7;
+      color: #222;
+    }
+
+    h1 {
+      font-size: 20px;
+      margin-bottom: 12px;
+    }
+
+    .container {
+      max-width: 800px;
+      margin: 0 auto;
+      background: #fff;
+      border-radius: 12px;
+      padding: 16px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+    }
+
+    .button-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 14px;
+      cursor: pointer;
+      background: #007aff;
+      color: #fff;
+    }
+
+    button.secondary {
+      background: #e5e5ea;
+      color: #111;
+    }
+
+    button.danger {
+      background: #ff3b30;
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+
+    label {
+      font-size: 13px;
+      display: block;
+      margin-bottom: 4px;
+    }
+
+    input[type="text"],
+    textarea {
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid #ccc;
+      font-size: 14px;
+      box-sizing: border-box;
+    }
+
+    textarea {
+      min-height: 60px;
+      resize: vertical;
+    }
+
+    .field {
+      margin-bottom: 12px;
+    }
+
+    .info {
+      font-size: 12px;
+      color: #555;
+      margin-bottom: 8px;
+    }
+
+    .status {
+      font-size: 12px;
+      margin-top: 8px;
+      color: #007aff;
+    }
+
+    .status.error {
+      color: #ff3b30;
+    }
+
+    .records-area {
+      margin-top: 16px;
+      max-height: 260px;
+      overflow: auto;
+      border-top: 1px solid #ddd;
+      padding-top: 8px;
+      font-size: 12px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    th, td {
+      border: 1px solid #ddd;
+      padding: 4px 6px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      background: #f2f2f7;
+      position: sticky;
+      top: 0;
+      z-index: 1;
+    }
+
+    .small {
+      font-size: 11px;
+      color: #666;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>記録アプリ（日時＋位置情報＋メモ）</h1>
+
+    <div class="button-row">
+      <button id="newBtn" class="danger">新規（過去データ削除）</button>
+      <button id="recordBtn">記録（日時＋位置情報）</button>
+      <button id="saveBtn" class="secondary">保存</button>
+      <button id="showBtn" class="secondary">記録確認</button>
+      <button id="exportBtn" class="secondary">記録出力（テキスト）</button>
+    </div>
+
+    <div class="info">
+      ①「新規」で過去データを消して開始 → ②「記録」で日時と位置情報を取得 → ③「場所・方法・備考」を入力して「保存」 → ④「記録確認」で一覧表示 → ⑤「記録出力」でテキストファイル保存
+    </div>
+
+    <div class="field">
+      <label>記録日時（自動：yyyymmdd hh:mm:ss）</label>
+      <input type="text" id="datetime" readonly>
+    </div>
+
+    <div class="field">
+      <label>緯度</label>
+      <input type="text" id="lat" readonly>
+    </div>
+
+    <div class="field">
+      <label>経度</label>
+      <input type="text" id="lng" readonly>
+    </div>
+
+    <div class="field">
+      <label>場所</label>
+      <input type="text" id="place" placeholder="例：自宅、会社、現場Aなど">
+    </div>
+
+    <div class="field">
+      <label>方法</label>
+      <input type="text" id="method" placeholder="例：徒歩、車、電車など">
+    </div>
+
+    <div class="field">
+      <label>備考</label>
+      <textarea id="note" placeholder="自由にメモを記載"></textarea>
+    </div>
+
+    <div id="status" class="status"></div>
+
+    <div class="records-area">
+      <div class="small">記録一覧（「記録確認」ボタンで更新）</div>
+      <div id="recordsView"></div>
+    </div>
+  </div>
+
+  <script>
+    // ---- ユーティリティ ----
+    function formatDateForRecord(date) {
+      const pad = (n) => n.toString().padStart(2, "0");
+      const y = date.getFullYear();
+      const m = pad(date.getMonth() + 1);
+      const d = pad(date.getDate());
+      const hh = pad(date.getHours());
+      const mm = pad(date.getMinutes());
+      const ss = pad(date.getSeconds());
+      return `${y}${m}${d} ${hh}:${mm}:${ss}`;
+    }
+
+    function setStatus(message, isError = false) {
+      const el = document.getElementById("status");
+      el.textContent = message;
+      el.className = "status" + (isError ? " error" : "");
+    }
+
+    function getRecords() {
+      try {
+        const raw = localStorage.getItem("records");
+        if (!raw) return [];
+        return JSON.parse(raw);
+      } catch (e) {
+        console.error(e);
+        return [];
+      }
+    }
+
+    function saveRecords(records) {
+      localStorage.setItem("records", JSON.stringify(records));
+    }
+
+    function clearForm() {
+      document.getElementById("datetime").value = "";
+      document.getElementById("lat").value = "";
+      document.getElementById("lng").value = "";
+      document.getElementById("place").value = "";
+      document.getElementById("method").value = "";
+      document.getElementById("note").value = "";
+    }
+
+    function renderRecordsTable() {
+      const records = getRecords();
+      const container = document.getElementById("recordsView");
+
+      if (records.length === 0) {
+        container.innerHTML = "<div class='small'>記録はまだありません。</div>";
+        return;
+      }
+
+      let html = "<table><thead><tr>" +
+        "<th>#</th><th>日時</th><th>緯度</th><th>経度</th><th>場所</th><th>方法</th><th>備考</th>" +
+        "</tr></thead><tbody>";
+
+      records.forEach((r, idx) => {
+        html += `<tr>
+          <td>${idx + 1}</td>
+          <td>${r.datetime || ""}</td>
+          <td>${r.lat ?? ""}</td>
+          <td>${r.lng ?? ""}</td>
+          <td>${(r.place || "").replace(/\n/g, "<br>")}</td>
+          <td>${(r.method || "").replace(/\n/g, "<br>")}</td>
+          <td>${(r.note || "").replace(/\n/g, "<br>")}</td>
+        </tr>`;
+      });
+
+      html += "</tbody></table>";
+      container.innerHTML = html;
+    }
+
+    // ---- ボタン処理 ----
+    const recordBtn = document.getElementById("recordBtn");
+    const saveBtn = document.getElementById("saveBtn");
+    const showBtn = document.getElementById("showBtn");
+    const newBtn = document.getElementById("newBtn");
+    const exportBtn = document.getElementById("exportBtn");
+
+    // 一時的に保持する「現在編集中の記録」
+    let currentRecord = null;
+
+    // ⑤ 新規ボタン：過去データ削除
+    newBtn.addEventListener("click", () => {
+      if (!confirm("本当に過去の記録をすべて削除しますか？")) return;
+      localStorage.removeItem("records");
+      currentRecord = null;
+      clearForm();
+      renderRecordsTable();
+      setStatus("過去の記録を削除しました。新規記録を開始できます。");
+    });
+
+    // ② 記録ボタン：日時＋位置情報を取得
+    recordBtn.addEventListener("click", () => {
+      setStatus("位置情報を取得中…");
+
+      const now = new Date();
+      const datetimeStr = formatDateForRecord(now);
+      document.getElementById("datetime").value = datetimeStr;
+
+      if (!navigator.geolocation) {
+        setStatus("この端末では位置情報が利用できません。", true);
+        currentRecord = {
+          datetime: datetimeStr,
+          lat: null,
+          lng: null
+        };
+        return;
+      }
+
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          document.getElementById("lat").value = lat;
+          document.getElementById("lng").value = lng;
+
+          currentRecord = {
+            datetime: datetimeStr,
+            lat,
+            lng
+          };
+
+          setStatus("日時と位置情報を記録しました。続けて「場所・方法・備考」を入力して保存してください。");
+        },
+        (err) => {
+          console.error(err);
+          currentRecord = {
+            datetime: datetimeStr,
+            lat: null,
+            lng: null
+          };
+          setStatus("位置情報の取得に失敗しました（権限や設定を確認してください）。日時のみ記録しました。", true);
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 10000,
+          maximumAge: 0
+        }
+      );
+    });
+
+    // ③ 保存ボタン：フォーム内容を記録シート（localStorage）に保存
+    saveBtn.addEventListener("click", () => {
+      const datetime = document.getElementById("datetime").value;
+      const lat = document.getElementById("lat").value || null;
+      const lng = document.getElementById("lng").value || null;
+      const place = document.getElementById("place").value.trim();
+      const method = document.getElementById("method").value.trim();
+      const note = document.getElementById("note").value.trim();
+
+      if (!datetime) {
+        setStatus("先に「記録」ボタンを押して日時（と位置情報）を取得してください。", true);
+        return;
+      }
+
+      const record = {
+        datetime,
+        lat: lat ? Number(lat) : null,
+        lng: lng ? Number(lng) : null,
+        place,
+        method,
+        note
+      };
+
+      const records = getRecords();
+      records.push(record);
+      saveRecords(records);
+
+      currentRecord = null;
+      clearForm();
+      renderRecordsTable();
+      setStatus("記録を保存しました。");
+    });
+
+    // ④ 記録確認ボタン：一覧表示
+    showBtn.addEventListener("click", () => {
+      renderRecordsTable();
+      setStatus("記録一覧を表示しました。");
+    });
+
+    // ⑥ 記録出力ボタン：テキストファイルとして出力
+    exportBtn.addEventListener("click", () => {
+      const records = getRecords();
+      if (records.length === 0) {
+        setStatus("出力する記録がありません。", true);
+        return;
+      }
+
+      // シンプルなテキスト形式で出力
+      let lines = [];
+      lines.push("No\t日時\t緯度\t経度\t場所\t方法\t備考");
+      records.forEach((r, idx) => {
+        const line = [
+          idx + 1,
+          r.datetime || "",
+          r.lat ?? "",
+          r.lng ?? "",
+          (r.place || "").replace(/\r?\n/g, " "),
+          (r.method || "").replace(/\r?\n/g, " "),
+          (r.note || "").replace(/\r?\n/g, " ")
+        ].join("\t");
+        lines.push(line);
+      });
+
+      const text = lines.join("\n");
+      const blob = new Blob([text], { type: "text/plain" });
+      const url = URL.createObjectURL(blob);
+
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "records.txt";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      setStatus("records.txt を出力しました。");
+    });
+
+    // 初期表示
+    renderRecordsTable();
+  </script>
+</body>
+</html>
